@@ -1,6 +1,6 @@
 // ============ IMPORTS ============
-use iced_layershell::application;
-use iced_layershell::reexport::{KeyboardInteractivity, Layer};
+use iced_layershell::daemon;
+use iced_layershell::reexport::{Anchor, KeyboardInteractivity, Layer, NewLayerShellSettings, OutputOption};
 use iced_layershell::settings::{LayerShellSettings, Settings, StartMode};
 use iced_layershell::to_layer_message;
 use iced::Font;
@@ -71,6 +71,8 @@ pub struct AppData
 	pub wl_copy_available: bool,
 	pub hovered: Option<usize>,
 	pub shell_mode: bool,
+	// The invisible full-screen window behind the launcher. Clicking it closes the launcher.
+	pub backdrop_id: Option<iced::window::Id>,
 
         pub footer_font: Font,
         pub search_bar_font: Font,
@@ -79,7 +81,7 @@ pub struct AppData
         pub converted_entry_color: ConvertedEntriesColor,
 }
 
-#[to_layer_message]
+#[to_layer_message(multi)]
 #[derive(Debug, Clone)]
 pub enum Message
 {
@@ -170,6 +172,13 @@ pub fn main() -> Result<(), iced_layershell::Error>
             None => StartMode::Active 
         };
 
+        // The backdrop opens on the same screen as the launcher
+        let backdrop_output = match &display
+        {
+            Some(output) => OutputOption::OutputName(output.to_string()),
+            None => OutputOption::None
+        };
+
         let (mw, mh) = get_monitor_res(display);
         let n_window_size = match (window_width, window_height)
         {
@@ -223,11 +232,37 @@ pub fn main() -> Result<(), iced_layershell::Error>
 	};
 	let settings = Settings { layer_settings, ..Default::default() };
 
-	application(move || initial_state.clone(), app_namespace, update, view)
+	daemon(move ||
+		{
+			let (backdrop_id, open_backdrop) = Message::layershell_open(backdrop_settings(backdrop_output.clone()));
+			let mut state = initial_state.clone();
+			state.backdrop_id = Some(backdrop_id);
+			(state, open_backdrop)
+		}, app_namespace, update, view)
 		.subscription(subscription)
 		.style(global_style)
 		.settings(settings)
 		.run()
+}
+
+
+
+// An invisible window that covers the whole screen, one layer below the launcher.
+// It does not take keyboard focus, it only catches clicks outside the launcher window.
+fn backdrop_settings(output_option: OutputOption) -> NewLayerShellSettings
+{
+	NewLayerShellSettings
+	{
+		size:                   Some((0, 0)),
+		layer:                  Layer::Top,
+		anchor:                 Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
+		exclusive_zone:         Some(-1),
+		margin:                 None,
+		keyboard_interactivity: KeyboardInteractivity::None,
+		output_option,
+		events_transparent:     false,
+		namespace:              Some("icelauncher-backdrop".into()),
+	}
 }
 
 
